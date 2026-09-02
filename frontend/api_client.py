@@ -4,6 +4,7 @@ All communication with the FastAPI backend goes through this module.
 No other Streamlit file should make direct HTTP requests.
 """
 
+import os
 import logging
 from typing import Optional
 
@@ -11,7 +12,7 @@ import requests
 
 logger = logging.getLogger(__name__)
 
-BASE_URL = "http://127.0.0.1:8000"
+BASE_URL = os.getenv("API_BASE_URL", "http://127.0.0.1:8000")
 TIMEOUT = 10  # seconds
 
 

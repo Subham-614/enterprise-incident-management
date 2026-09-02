@@ -13,9 +13,67 @@ from datetime import datetime, timezone
 
 import streamlit as st
 
-# Allow imports from the frontend/ package
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "frontend"))
+# Ensure absolute paths for module imports
+BASE_DIR = os.path.abspath(os.path.dirname(__file__))
+FRONTEND_DIR = os.path.join(BASE_DIR, "frontend")
+if BASE_DIR not in sys.path:
+    sys.path.insert(0, BASE_DIR)
+if FRONTEND_DIR not in sys.path:
+    sys.path.insert(0, FRONTEND_DIR)
+
 import api_client as api
+import requests
+
+# ─── Streamlit Cloud Auto-Backend Runner ─────────────────────────────────────────
+
+@st.cache_resource
+def ensure_backend_running():
+    """
+    Ensures the FastAPI backend is running.
+    If deployed on Streamlit Community Cloud or started in standalone mode,
+    automatically initializes the database, seeds sample data, and starts Uvicorn.
+    """
+    base_url = os.getenv("API_BASE_URL", "http://127.0.0.1:8000")
+    try:
+        r = requests.get(f"{base_url}/health", timeout=1)
+        if r.status_code == 200:
+            return True
+    except Exception:
+        pass
+
+    # Start FastAPI in background daemon thread
+    import threading
+    import time
+    import uvicorn
+    from app.main import app as fastapi_app
+    from app.database import SessionLocal, init_db
+    from seed_data import seed
+
+    init_db()
+    try:
+        with SessionLocal() as session:
+            seed(session)
+    except Exception:
+        pass
+
+    def run_server():
+        config = uvicorn.Config(fastapi_app, host="127.0.0.1", port=8000, log_level="warning")
+        server = uvicorn.Server(config)
+        server.run()
+
+    server_thread = threading.Thread(target=run_server, daemon=True)
+    server_thread.start()
+
+    for _ in range(25):
+        try:
+            r = requests.get(f"{base_url}/health", timeout=1)
+            if r.status_code == 200:
+                break
+        except Exception:
+            time.sleep(0.2)
+    return True
+
+ensure_backend_running()
 
 # ─── Page Configuration ──────────────────────────────────────────────────────────
 
@@ -98,7 +156,9 @@ if page == "📊 Dashboard":
 
     ok, stats = api.get_dashboard()
     if not ok:
-        st.error(f"Could not load dashboard: {stats}")
+        st.error(f"⚠️ Could not load dashboard: {stats}")
+        if st.button("🔄 Retry Connection"):
+            st.rerun()
     else:
         # ── Metrics Row ──────────────────────────────────────────────────────────
         col1, col2, col3, col4, col5 = st.columns(5)
@@ -118,48 +178,48 @@ if page == "📊 Dashboard":
 
         st.markdown("---")
 
-    # ── SLA Breached Incidents ───────────────────────────────────────────────────
-    st.subheader("⚠️ SLA Breached Incidents")
-    ok_sla, sla_data = api.get_sla_breached()
-    if not ok_sla:
-        st.error(f"Could not load SLA data: {sla_data}")
-    elif not sla_data:
-        st.success("No SLA breaches. All active incidents are within their SLA window.")
-    else:
-        rows = []
-        for inc in sla_data:
-            rows.append({
-                "Code": inc["incident_code"],
-                "Title": inc["title"],
-                "Priority": f"{PRIORITY_ICONS.get(inc['priority'], '')} {inc['priority']}",
-                "Status": inc["status"],
-                "SLA Deadline": format_datetime(inc["sla_deadline"]),
-                "Assigned To": inc.get("assigned_to") or "Unassigned",
-            })
-        st.dataframe(rows, use_container_width=True)
+        # ── SLA Breached Incidents ───────────────────────────────────────────────────
+        st.subheader("⚠️ SLA Breached Incidents")
+        ok_sla, sla_data = api.get_sla_breached()
+        if not ok_sla:
+            st.error(f"Could not load SLA data: {sla_data}")
+        elif not sla_data:
+            st.success("No SLA breaches. All active incidents are within their SLA window.")
+        else:
+            rows = []
+            for inc in sla_data:
+                rows.append({
+                    "Code": inc["incident_code"],
+                    "Title": inc["title"],
+                    "Priority": f"{PRIORITY_ICONS.get(inc['priority'], '')} {inc['priority']}",
+                    "Status": inc["status"],
+                    "SLA Deadline": format_datetime(inc["sla_deadline"]),
+                    "Assigned To": inc.get("assigned_to") or "Unassigned",
+                })
+            st.dataframe(rows, use_container_width=True)
 
-    # ── Recent Incidents Preview ─────────────────────────────────────────────────
-    st.subheader("📋 Recent Incidents")
-    ok_inc, incidents = api.get_incidents()
-    if not ok_inc:
-        st.error(f"Could not load incidents: {incidents}")
-    elif not incidents:
-        st.info("No incidents found. Create one to get started.")
-    else:
-        rows = []
-        for inc in incidents[:10]:
-            rows.append({
-                "Code": inc["incident_code"],
-                "Title": inc["title"][:60] + ("…" if len(inc["title"]) > 60 else ""),
-                "Priority": f"{PRIORITY_ICONS.get(inc['priority'], '')} {inc['priority']}",
-                "Category": inc["category"],
-                "Status": f"{STATUS_ICONS.get(inc['status'], '')} {inc['status']}",
-                "Assigned": inc["assigned_to"]["name"] if inc.get("assigned_to") else "Unassigned",
-                "SLA": sla_status_text(inc["sla_deadline"], inc["status"]),
-            })
-        st.dataframe(rows, use_container_width=True)
-        if len(incidents) > 10:
-            st.caption(f"Showing 10 of {len(incidents)} incidents. Go to Incident List for full view.")
+        # ── Recent Incidents Preview ─────────────────────────────────────────────────
+        st.subheader("📋 Recent Incidents")
+        ok_inc, incidents = api.get_incidents()
+        if not ok_inc:
+            st.error(f"Could not load incidents: {incidents}")
+        elif not incidents:
+            st.info("No incidents found. Create one to get started.")
+        else:
+            rows = []
+            for inc in incidents[:10]:
+                rows.append({
+                    "Code": inc["incident_code"],
+                    "Title": inc["title"][:60] + ("…" if len(inc["title"]) > 60 else ""),
+                    "Priority": f"{PRIORITY_ICONS.get(inc['priority'], '')} {inc['priority']}",
+                    "Category": inc["category"],
+                    "Status": f"{STATUS_ICONS.get(inc['status'], '')} {inc['status']}",
+                    "Assigned": inc["assigned_to"]["name"] if inc.get("assigned_to") else "Unassigned",
+                    "SLA": sla_status_text(inc["sla_deadline"], inc["status"]),
+                })
+            st.dataframe(rows, use_container_width=True)
+            if len(incidents) > 10:
+                st.caption(f"Showing 10 of {len(incidents)} incidents. Go to Incident List for full view.")
 
 
 # ════════════════════════════════════════════════════════════════════════════════
