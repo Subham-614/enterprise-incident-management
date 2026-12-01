@@ -6,7 +6,7 @@ Kept separate from SQLAlchemy models to maintain clean API boundaries.
 from datetime import datetime
 from typing import Optional, List
 from enum import Enum
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 
 # ─── Enums ─────────────────────────────────────────────────────────────────────
@@ -38,6 +38,8 @@ class Category(str, Enum):
 # ─── Engineer Schemas ───────────────────────────────────────────────────────────
 
 class EngineerCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     name: str = Field(..., min_length=2, max_length=100, description="Full name of the engineer")
     email: EmailStr = Field(..., description="Unique email address")
     team: str = Field(..., min_length=2, max_length=100, description="Team name (e.g. Platform, DevOps)")
@@ -55,6 +57,8 @@ class EngineerResponse(BaseModel):
 # ─── Incident Schemas ───────────────────────────────────────────────────────────
 
 class IncidentCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     title: str = Field(..., min_length=5, max_length=200, description="Short summary of the incident")
     description: str = Field(..., min_length=10, max_length=2000, description="Detailed description of the incident")
     priority: Priority
@@ -63,6 +67,8 @@ class IncidentCreate(BaseModel):
 
 
 class IncidentUpdate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     title: Optional[str] = Field(None, min_length=5, max_length=200)
     description: Optional[str] = Field(None, min_length=10, max_length=2000)
     priority: Optional[Priority] = None
@@ -110,12 +116,16 @@ class StatusChangeRequest(BaseModel):
 
 
 class ResolveRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     resolution_notes: Optional[str] = Field(None, max_length=1000, description="Optional resolution summary")
 
 
 # ─── Comment Schemas ───────────────────────────────────────────────────────────
 
 class CommentCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     engineer_id: int = Field(..., description="ID of the commenting engineer")
     comment: str = Field(..., min_length=1, max_length=2000, description="Comment text")
 

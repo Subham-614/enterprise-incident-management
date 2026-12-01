@@ -14,17 +14,19 @@ Usage:
 
 import sys
 import logging
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.orm import Session
 
 # Ensure the project root is on the path
-sys.path.insert(0, ".")
+BASE_DIR = str(Path(__file__).resolve().parent)
+if BASE_DIR not in sys.path:
+    sys.path.insert(0, BASE_DIR)
 
 from app.database import SessionLocal, init_db
 from app.models import Engineer, Incident, Comment
 
-logging.basicConfig(level=logging.INFO, format="%(levelname)s | %(message)s")
 logger = logging.getLogger(__name__)
 
 
@@ -333,6 +335,7 @@ def seed(db: Session) -> None:
 
 def main():
     """Entry point for the seed script."""
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s | %(message)s")
     logger.info("Initialising database...")
     init_db()
 

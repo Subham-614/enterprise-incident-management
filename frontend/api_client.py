@@ -6,77 +6,71 @@ No other Streamlit file should make direct HTTP requests.
 
 import os
 import logging
-from typing import Optional
+from typing import Any, Optional
 
 import requests
 
 logger = logging.getLogger(__name__)
 
-BASE_URL = os.getenv("API_BASE_URL", "http://127.0.0.1:8000")
+BASE_URL = os.getenv("API_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
 TIMEOUT = 10  # seconds
 
 
-def _get(endpoint: str, params: dict = None) -> tuple[bool, any]:
+def _request(
+    method: str,
+    endpoint: str,
+    *,
+    params: Optional[dict] = None,
+    payload: Optional[dict] = None,
+    expected_statuses: tuple[int, ...] = (200,),
+) -> tuple[bool, Any]:
     """
-    Make a GET request. Returns (success: bool, data: dict | str).
-    Handles connection errors and unexpected status codes gracefully.
+    Execute an HTTP request against the FastAPI backend.
+    Returns (success: bool, data: dict | list | str).
     """
     try:
-        resp = requests.get(f"{BASE_URL}{endpoint}", params=params, timeout=TIMEOUT)
-        if resp.status_code == 200:
+        resp = requests.request(
+            method=method,
+            url=f"{BASE_URL}{endpoint}",
+            params=params,
+            json=payload,
+            timeout=TIMEOUT,
+        )
+        if resp.status_code in expected_statuses:
+            if resp.status_code == 204 or not resp.content:
+                return True, "Deleted successfully."
             return True, resp.json()
         return False, _extract_error(resp)
     except requests.exceptions.ConnectionError:
-        return False, "Unable to connect to the backend. Please make sure the FastAPI server is running on http://127.0.0.1:8000."
+        return (
+            False,
+            f"Unable to connect to the backend. Please make sure the FastAPI server is running on {BASE_URL}.",
+        )
     except requests.exceptions.Timeout:
         return False, "The request timed out. The backend may be overloaded."
     except Exception as exc:
-        logger.error("Unexpected error in GET %s: %s", endpoint, exc)
+        logger.error("Unexpected error in %s %s: %s", method, endpoint, exc)
         return False, f"An unexpected error occurred: {exc}"
 
 
-def _post(endpoint: str, payload: dict = None) -> tuple[bool, any]:
-    """
-    Make a POST request. Returns (success: bool, data: dict | str).
-    """
-    try:
-        resp = requests.post(f"{BASE_URL}{endpoint}", json=payload or {}, timeout=TIMEOUT)
-        if resp.status_code in (200, 201):
-            return True, resp.json()
-        return False, _extract_error(resp)
-    except requests.exceptions.ConnectionError:
-        return False, "Unable to connect to the backend. Please make sure the FastAPI server is running on http://127.0.0.1:8000."
-    except requests.exceptions.Timeout:
-        return False, "The request timed out. The backend may be overloaded."
-    except Exception as exc:
-        logger.error("Unexpected error in POST %s: %s", endpoint, exc)
-        return False, f"An unexpected error occurred: {exc}"
+def _get(endpoint: str, params: Optional[dict] = None) -> tuple[bool, Any]:
+    """Make a GET request."""
+    return _request("GET", endpoint, params=params, expected_statuses=(200,))
 
 
-def _put(endpoint: str, payload: dict) -> tuple[bool, any]:
+def _post(endpoint: str, payload: Optional[dict] = None) -> tuple[bool, Any]:
+    """Make a POST request."""
+    return _request("POST", endpoint, payload=payload or {}, expected_statuses=(200, 201))
+
+
+def _put(endpoint: str, payload: dict) -> tuple[bool, Any]:
     """Make a PUT request."""
-    try:
-        resp = requests.put(f"{BASE_URL}{endpoint}", json=payload, timeout=TIMEOUT)
-        if resp.status_code == 200:
-            return True, resp.json()
-        return False, _extract_error(resp)
-    except requests.exceptions.ConnectionError:
-        return False, "Unable to connect to the backend. Please make sure the FastAPI server is running on http://127.0.0.1:8000."
-    except Exception as exc:
-        return False, f"An unexpected error occurred: {exc}"
+    return _request("PUT", endpoint, payload=payload, expected_statuses=(200,))
 
 
 def _delete(endpoint: str) -> tuple[bool, str]:
     """Make a DELETE request."""
-    try:
-        resp = requests.delete(f"{BASE_URL}{endpoint}", timeout=TIMEOUT)
-        if resp.status_code == 204:
-            return True, "Deleted successfully."
-        return False, _extract_error(resp)
-    except requests.exceptions.ConnectionError:
-        return False, "Unable to connect to the backend. Please make sure the FastAPI server is running on http://127.0.0.1:8000."
-    except Exception as exc:
-        return False, f"An unexpected error occurred: {exc}"
+    return _request("DELETE", endpoint, expected_statuses=(204,))
 
 
 def _extract_error(resp: requests.Response) -> str:
@@ -97,7 +91,7 @@ def _extract_error(resp: requests.Response) -> str:
 
 # ─── Dashboard ───────────────────────────────────────────────────────────────────
 
-def get_dashboard() -> tuple[bool, any]:
+def get_dashboard() -> tuple[bool, Any]:
     """Retrieve aggregated dashboard statistics."""
     return _get("/api/dashboard")
 
@@ -109,7 +103,7 @@ def get_incidents(
     priority: Optional[str] = None,
     category: Optional[str] = None,
     search: Optional[str] = None,
-) -> tuple[bool, any]:
+) -> tuple[bool, Any]:
     """Retrieve a filtered list of incidents."""
     params = {}
     if status:
@@ -123,7 +117,7 @@ def get_incidents(
     return _get("/api/incidents", params=params)
 
 
-def get_incident(incident_id: int) -> tuple[bool, any]:
+def get_incident(incident_id: int) -> tuple[bool, Any]:
     """Retrieve a single incident by ID."""
     return _get(f"/api/incidents/{incident_id}")
 
@@ -134,7 +128,7 @@ def create_incident(
     priority: str,
     category: str,
     reported_by: str,
-) -> tuple[bool, any]:
+) -> tuple[bool, Any]:
     """Create a new incident."""
     return _post("/api/incidents", {
         "title": title,
@@ -145,7 +139,7 @@ def create_incident(
     })
 
 
-def update_incident(incident_id: int, fields: dict) -> tuple[bool, any]:
+def update_incident(incident_id: int, fields: dict) -> tuple[bool, Any]:
     """Partially update an incident's fields."""
     return _put(f"/api/incidents/{incident_id}", fields)
 
@@ -155,17 +149,17 @@ def delete_incident(incident_id: int) -> tuple[bool, str]:
     return _delete(f"/api/incidents/{incident_id}")
 
 
-def assign_incident(incident_id: int, engineer_id: int) -> tuple[bool, any]:
+def assign_incident(incident_id: int, engineer_id: int) -> tuple[bool, Any]:
     """Assign an incident to an engineer."""
     return _post(f"/api/incidents/{incident_id}/assign", {"engineer_id": engineer_id})
 
 
-def change_status(incident_id: int, new_status: str) -> tuple[bool, any]:
+def change_status(incident_id: int, new_status: str) -> tuple[bool, Any]:
     """Change the status of an incident."""
     return _post(f"/api/incidents/{incident_id}/status", {"new_status": new_status})
 
 
-def add_comment(incident_id: int, engineer_id: int, comment: str) -> tuple[bool, any]:
+def add_comment(incident_id: int, engineer_id: int, comment: str) -> tuple[bool, Any]:
     """Add a comment to an incident."""
     return _post(f"/api/incidents/{incident_id}/comments", {
         "engineer_id": engineer_id,
@@ -173,33 +167,33 @@ def add_comment(incident_id: int, engineer_id: int, comment: str) -> tuple[bool,
     })
 
 
-def get_comments(incident_id: int) -> tuple[bool, any]:
+def get_comments(incident_id: int) -> tuple[bool, Any]:
     """Retrieve all comments for an incident."""
     return _get(f"/api/incidents/{incident_id}/comments")
 
 
-def resolve_incident(incident_id: int) -> tuple[bool, any]:
+def resolve_incident(incident_id: int) -> tuple[bool, Any]:
     """Resolve an incident."""
     return _post(f"/api/incidents/{incident_id}/resolve")
 
 
-def get_sla_breached() -> tuple[bool, any]:
+def get_sla_breached() -> tuple[bool, Any]:
     """Retrieve all SLA-breached incidents."""
     return _get("/api/incidents/sla-breached")
 
 
 # ─── Engineers ───────────────────────────────────────────────────────────────────
 
-def get_engineers() -> tuple[bool, any]:
+def get_engineers() -> tuple[bool, Any]:
     """Retrieve all engineers."""
     return _get("/api/engineers")
 
 
-def get_engineer(engineer_id: int) -> tuple[bool, any]:
+def get_engineer(engineer_id: int) -> tuple[bool, Any]:
     """Retrieve a single engineer by ID."""
     return _get(f"/api/engineers/{engineer_id}")
 
 
-def create_engineer(name: str, email: str, team: str) -> tuple[bool, any]:
+def create_engineer(name: str, email: str, team: str) -> tuple[bool, Any]:
     """Create a new engineer."""
     return _post("/api/engineers", {"name": name, "email": email, "team": team})

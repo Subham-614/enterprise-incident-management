@@ -14,7 +14,7 @@ Designed following strict **Clean Architecture** and **Layered Software Design**
 - **Support Engineer & Team Management**: Assign engineers from specific teams (Platform, DevOps, DBA, etc.) to incidents.
 - **Incident Comments Audit Trail**: Log timestamped comments and progress notes from engineers attached to incidents.
 - **Real-Time Analytics Dashboard**: Displays high-level KPIs, status breakdowns, priority distributions, and active SLA breach counts.
-- **Comprehensive Test Suite**: Includes 57 automated unit and integration tests using `pytest` and an isolated in-memory SQLite database (`StaticPool`).
+- **Comprehensive Test Suite**: Includes 62 automated unit and integration tests using `pytest` and an isolated in-memory SQLite database (`StaticPool`).
 
 ---
 
@@ -65,7 +65,7 @@ The project enforces strict separation of concerns across distinct layers:
 - **Backend Framework**: Python 3.10+, FastAPI, Uvicorn
 - **ORM & Database**: SQLAlchemy 2.0+, SQLite
 - **Validation**: Pydantic v2
-- **Testing**: Pytest, HTTPOX TestClient
+- **Testing**: Pytest, HTTPX TestClient
 - **Frontend Dashboard**: Streamlit
 - **HTTP Client**: Requests
 
@@ -125,13 +125,13 @@ streamlit run streamlit_app.py
 
 ## 🧪 Running Automated Tests
 
-Run the complete test suite (57 test cases covering endpoints, workflow rules, SLA checks, and CRUD operations):
+Run the complete test suite (62 test cases covering endpoints, workflow rules, SLA checks, and CRUD operations):
 
 ```bash
 python -m pytest tests/ -v
 ```
 
-All test cases run against an isolated, in-memory SQLite database and do not mutate your local `incidents.db` file.
+All test cases run against an isolated, in-memory SQLite database and do not mutate your local `incident_management.db` file.
 
 ---
 
@@ -139,7 +139,7 @@ All test cases run against an isolated, in-memory SQLite database and do not mut
 
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
-| `GET` | `/api/dashboard/stats` | High-level metrics for dashboard cards |
+| `GET` | `/api/dashboard` | High-level metrics for dashboard cards |
 | `GET` | `/api/incidents` | List & filter incidents (status, priority, category, search) |
 | `POST` | `/api/incidents` | Create a new incident (calculates SLA automatically) |
 | `GET` | `/api/incidents/{id}` | Get detailed view of an incident |

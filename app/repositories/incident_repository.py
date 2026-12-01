@@ -4,6 +4,7 @@ Keeps SQL/ORM queries out of route handlers and service logic.
 """
 
 import logging
+import re
 from datetime import datetime, timezone
 from typing import Optional, List
 
@@ -25,10 +26,14 @@ class IncidentRepository:
         self.db = db
 
     def get_next_incident_code(self) -> str:
-        """Generate the next sequential INC-XXXX code."""
+        """Generate the next sequential INC-XXXX code without colliding with existing codes."""
         last = self.db.query(Incident).order_by(Incident.id.desc()).first()
-        next_num = 1 if last is None else last.id + 1
-        return f"INC-{next_num:04d}"
+        max_num = 0 if last is None else last.id
+        for (code,) in self.db.query(Incident.incident_code).all():
+            match = re.fullmatch(r"INC-(\d+)", code or "")
+            if match:
+                max_num = max(max_num, int(match.group(1)))
+        return f"INC-{max_num + 1:04d}"
 
     def create(self, incident_data: dict) -> Incident:
         """Persist a new incident to the database."""

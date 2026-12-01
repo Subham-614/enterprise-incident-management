@@ -3,13 +3,17 @@ Database configuration and session management.
 Uses SQLAlchemy with a local SQLite database.
 """
 
+import os
 import logging
+from pathlib import Path
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker, DeclarativeBase
 
 logger = logging.getLogger(__name__)
 
-DATABASE_URL = "sqlite:///./incident_management.db"
+BASE_DIR = Path(__file__).resolve().parent.parent
+DEFAULT_DB_PATH = BASE_DIR / "incident_management.db"
+DATABASE_URL = os.getenv("DATABASE_URL", f"sqlite:///{DEFAULT_DB_PATH.as_posix()}")
 
 engine = create_engine(
     DATABASE_URL,

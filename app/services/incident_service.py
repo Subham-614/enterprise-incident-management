@@ -39,18 +39,18 @@ logger = logging.getLogger(__name__)
 # ─── SLA Configuration ──────────────────────────────────────────────────────────
 
 SLA_HOURS: dict[str, int] = {
-    Priority.CRITICAL: 4,
-    Priority.HIGH: 8,
-    Priority.MEDIUM: 24,
-    Priority.LOW: 72,
+    Priority.CRITICAL.value: 4,
+    Priority.HIGH.value: 8,
+    Priority.MEDIUM.value: 24,
+    Priority.LOW.value: 72,
 }
 
 # Valid status transitions: current_status → set of allowed next statuses
-VALID_TRANSITIONS: dict[str, set] = {
-    Status.OPEN: {Status.IN_PROGRESS},
-    Status.IN_PROGRESS: {Status.RESOLVED},
-    Status.RESOLVED: {Status.CLOSED, Status.OPEN},
-    Status.CLOSED: set(),  # Terminal state
+VALID_TRANSITIONS: dict[str, set[str]] = {
+    Status.OPEN.value: {Status.IN_PROGRESS.value},
+    Status.IN_PROGRESS.value: {Status.RESOLVED.value},
+    Status.RESOLVED.value: {Status.CLOSED.value, Status.OPEN.value},
+    Status.CLOSED.value: set(),  # Terminal state
 }
 
 
@@ -67,9 +67,10 @@ class IncidentService:
 
     # ─── SLA Calculation ────────────────────────────────────────────────────────
 
-    def _calculate_sla_deadline(self, priority: str) -> datetime:
+    def _calculate_sla_deadline(self, priority: Priority | str) -> datetime:
         """Return the SLA deadline based on the incident priority."""
-        hours = SLA_HOURS.get(priority, 24)
+        priority_val = priority.value if isinstance(priority, Priority) else priority
+        hours = SLA_HOURS.get(priority_val, 24)
         return datetime.now(timezone.utc) + timedelta(hours=hours)
 
     def _is_sla_breached(self, incident: Incident) -> bool:
@@ -83,23 +84,26 @@ class IncidentService:
 
     # ─── Status Transition Validation ───────────────────────────────────────────
 
-    def _validate_transition(self, current_status: str, new_status: str) -> None:
+    def _validate_transition(self, current_status: str, new_status: Status | str) -> str:
         """
         Enforce allowed status transitions.
         Raises HTTP 400 if the transition is not permitted.
+        Returns the normalized target status string.
         """
+        target = new_status.value if isinstance(new_status, Status) else new_status
         allowed = VALID_TRANSITIONS.get(current_status, set())
-        if new_status not in allowed:
+        if target not in allowed:
             logger.warning(
-                "Invalid status transition attempted: %s → %s", current_status, new_status
+                "Invalid status transition attempted: %s → %s", current_status, target
             )
             raise HTTPException(
                 status_code=400,
                 detail=(
-                    f"Invalid status transition: {current_status} → {new_status}. "
+                    f"Invalid status transition: {current_status} → {target}. "
                     f"Allowed transitions from {current_status}: {sorted(allowed) or 'none'}."
                 ),
             )
+        return target
 
     # ─── Incident CRUD ───────────────────────────────────────────────────────────
 
@@ -114,9 +118,9 @@ class IncidentService:
             "incident_code": incident_code,
             "title": payload.title,
             "description": payload.description,
-            "priority": payload.priority,
-            "category": payload.category,
-            "status": Status.OPEN,
+            "priority": payload.priority.value,
+            "category": payload.category.value,
+            "status": Status.OPEN.value,
             "reported_by": payload.reported_by,
             "sla_deadline": sla_deadline,
         }
@@ -158,7 +162,7 @@ class IncidentService:
     def update_incident(self, incident_id: int, payload: IncidentUpdate) -> Incident:
         """Apply a partial update to an incident's editable fields."""
         incident = self.get_incident(incident_id)
-        update_data = payload.model_dump(exclude_unset=True)
+        update_data = payload.model_dump(exclude_unset=True, mode="json")
         updated = self.incident_repo.update(incident, update_data)
         logger.info("Incident %s updated. Fields changed: %s", incident.incident_code, list(update_data.keys()))
         return updated
@@ -200,14 +204,21 @@ class IncidentService:
     def change_status(self, incident_id: int, payload: StatusChangeRequest) -> Incident:
         """Transition an incident to a new status, enforcing business rules."""
         incident = self.get_incident(incident_id)
-        self._validate_transition(incident.status, payload.new_status)
+        old_status = incident.status
+        target_status = self._validate_transition(old_status, payload.new_status)
 
-        updated = self.incident_repo.update(incident, {"status": payload.new_status})
+        update_fields: dict = {"status": target_status}
+        if target_status == Status.RESOLVED.value:
+            update_fields["resolved_at"] = datetime.now(timezone.utc)
+        elif target_status == Status.OPEN.value:
+            update_fields["resolved_at"] = None
+
+        updated = self.incident_repo.update(incident, update_fields)
         logger.info(
             "Incident %s status changed: %s → %s",
             incident.incident_code,
-            incident.status,
-            payload.new_status,
+            old_status,
+            target_status,
         )
         return updated
 
@@ -222,7 +233,7 @@ class IncidentService:
         now = datetime.now(timezone.utc)
         updated = self.incident_repo.update(
             incident,
-            {"status": Status.RESOLVED, "resolved_at": now},
+            {"status": Status.RESOLVED.value, "resolved_at": now},
         )
         logger.info(
             "Incident %s resolved at %s.", incident.incident_code, now.isoformat()
@@ -270,12 +281,12 @@ class IncidentService:
         """Aggregate incident counts for the dashboard summary."""
         return DashboardStats(
             total_incidents=self.incident_repo.count_total(),
-            open_incidents=self.incident_repo.count_by_status(Status.OPEN),
-            in_progress_incidents=self.incident_repo.count_by_status(Status.IN_PROGRESS),
-            resolved_incidents=self.incident_repo.count_by_status(Status.RESOLVED),
-            closed_incidents=self.incident_repo.count_by_status(Status.CLOSED),
-            critical_incidents=self.incident_repo.count_by_priority(Priority.CRITICAL),
-            high_priority_incidents=self.incident_repo.count_by_priority(Priority.HIGH),
+            open_incidents=self.incident_repo.count_by_status(Status.OPEN.value),
+            in_progress_incidents=self.incident_repo.count_by_status(Status.IN_PROGRESS.value),
+            resolved_incidents=self.incident_repo.count_by_status(Status.RESOLVED.value),
+            closed_incidents=self.incident_repo.count_by_status(Status.CLOSED.value),
+            critical_incidents=self.incident_repo.count_by_priority(Priority.CRITICAL.value),
+            high_priority_incidents=self.incident_repo.count_by_priority(Priority.HIGH.value),
             sla_breached_incidents=self.incident_repo.count_sla_breached(),
         )
 

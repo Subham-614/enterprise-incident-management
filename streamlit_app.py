@@ -10,8 +10,17 @@ Run: streamlit run streamlit_app.py
 import sys
 import os
 from datetime import datetime, timezone
+from urllib.parse import urlparse
 
 import streamlit as st
+
+# Page configuration must be the first Streamlit command executed
+st.set_page_config(
+    page_title="Enterprise Incident Management",
+    page_icon="🚨",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
 
 # Ensure absolute paths for module imports
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
@@ -26,20 +35,26 @@ import requests
 
 # ─── Streamlit Cloud Auto-Backend Runner ─────────────────────────────────────────
 
-@st.cache_resource
-def ensure_backend_running():
+@st.cache_resource(show_spinner=False)
+def ensure_backend_running() -> bool:
     """
     Ensures the FastAPI backend is running.
     If deployed on Streamlit Community Cloud or started in standalone mode,
     automatically initializes the database, seeds sample data, and starts Uvicorn.
     """
-    base_url = os.getenv("API_BASE_URL", "http://127.0.0.1:8000")
+    base_url = api.BASE_URL
     try:
         r = requests.get(f"{base_url}/health", timeout=1)
         if r.status_code == 200:
             return True
     except Exception:
         pass
+
+    parsed = urlparse(base_url)
+    host = parsed.hostname or "127.0.0.1"
+    port = parsed.port or 8000
+    if host not in ("127.0.0.1", "localhost", "0.0.0.0"):
+        return False
 
     # Start FastAPI in background daemon thread
     import threading
@@ -57,32 +72,26 @@ def ensure_backend_running():
         pass
 
     def run_server():
-        config = uvicorn.Config(fastapi_app, host="127.0.0.1", port=8000, log_level="warning")
+        config = uvicorn.Config(fastapi_app, host="127.0.0.1", port=port, log_level="warning")
         server = uvicorn.Server(config)
         server.run()
 
     server_thread = threading.Thread(target=run_server, daemon=True)
     server_thread.start()
 
-    for _ in range(25):
+    for _ in range(30):
         try:
             r = requests.get(f"{base_url}/health", timeout=1)
             if r.status_code == 200:
-                break
+                return True
         except Exception:
+            if not server_thread.is_alive():
+                return False
             time.sleep(0.2)
-    return True
+    return False
+
 
 ensure_backend_running()
-
-# ─── Page Configuration ──────────────────────────────────────────────────────────
-
-st.set_page_config(
-    page_title="Enterprise Incident Management",
-    page_icon="🚨",
-    layout="wide",
-    initial_sidebar_state="expanded",
-)
 
 # ─── Constants ───────────────────────────────────────────────────────────────────
 
@@ -113,6 +122,8 @@ def sla_status_text(sla_deadline: str, status: str) -> str:
         return "N/A (Resolved)"
     try:
         deadline = datetime.fromisoformat(sla_deadline.replace("Z", "+00:00"))
+        if deadline.tzinfo is None:
+            deadline = deadline.replace(tzinfo=timezone.utc)
         now = datetime.now(timezone.utc)
         if now > deadline:
             return "⚠️ BREACHED"
@@ -122,14 +133,6 @@ def sla_status_text(sla_deadline: str, status: str) -> str:
         return f"✅ ON TRACK ({hours_left:.1f}h left)"
     except Exception:
         return "Unknown"
-
-
-def get_engineer_map() -> dict:
-    """Return {engineer_id: name} mapping from API, empty dict on failure."""
-    ok, engineers = api.get_engineers()
-    if ok:
-        return {e["id"]: e["name"] for e in engineers}
-    return {}
 
 
 # ─── Sidebar Navigation ──────────────────────────────────────────────────────────
@@ -142,8 +145,8 @@ page = st.sidebar.radio(
     key="nav",
 )
 st.sidebar.markdown("---")
-st.sidebar.caption("FastAPI backend: http://127.0.0.1:8000")
-st.sidebar.caption("API Docs: http://127.0.0.1:8000/docs")
+st.sidebar.caption(f"FastAPI backend: {api.BASE_URL}")
+st.sidebar.caption(f"API Docs: {api.BASE_URL}/docs")
 
 
 # ════════════════════════════════════════════════════════════════════════════════
@@ -158,6 +161,7 @@ if page == "📊 Dashboard":
     if not ok:
         st.error(f"⚠️ Could not load dashboard: {stats}")
         if st.button("🔄 Retry Connection"):
+            ensure_backend_running.clear()
             st.rerun()
     else:
         # ── Metrics Row ──────────────────────────────────────────────────────────
@@ -445,9 +449,8 @@ elif page == "🔍 Incident Details":
 
     # Add comment form
     with st.form("add_comment_form"):
-        ok_eng2, engineers2 = api.get_engineers()
-        if ok_eng2 and engineers2:
-            eng_map2 = {e["name"]: e["id"] for e in engineers2}
+        if ok_eng and engineers:
+            eng_map2 = {e["name"]: e["id"] for e in engineers}
             commenter = st.selectbox("Engineer *", list(eng_map2.keys()), key="comment_eng")
         else:
             eng_map2 = {}
@@ -458,7 +461,7 @@ elif page == "🔍 Incident Details":
         submit_comment = st.form_submit_button("💬 Add Comment")
 
     if submit_comment:
-        if not comment_text.strip():
+        if not comment_text or not comment_text.strip():
             st.error("Comment cannot be empty.")
         elif not eng_map2:
             st.error("Please create an engineer first.")

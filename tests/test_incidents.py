@@ -415,3 +415,73 @@ class TestInvalidStatusTransition:
         resp = client.post(f"/api/incidents/{incident['id']}/status", json={"new_status": "OPEN"})
         assert resp.status_code == 200
         assert resp.json()["status"] == "OPEN"
+        assert resp.json()["resolved_at"] is None
+
+    def test_status_change_to_resolved_sets_resolved_at(self, client):
+        """Transitioning IN_PROGRESS → RESOLVED via /status should record resolved_at."""
+        incident = create_incident(client)
+        client.post(f"/api/incidents/{incident['id']}/status", json={"new_status": "IN_PROGRESS"})
+        resp = client.post(f"/api/incidents/{incident['id']}/status", json={"new_status": "RESOLVED"})
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["status"] == "RESOLVED"
+        assert data["resolved_at"] is not None
+
+    def test_invalid_status_transition_clean_enum_names(self, client):
+        """Error details should display clean status names without Enum class prefixes."""
+        incident = create_incident(client)
+        resp = client.post(f"/api/incidents/{incident['id']}/status", json={"new_status": "CLOSED"})
+        assert resp.status_code == 400
+        detail = resp.json()["detail"]
+        assert "Status." not in detail
+        assert "OPEN → CLOSED" in detail
+        assert "['IN_PROGRESS']" in detail
+
+
+class TestValidationAndCodeGeneration:
+    def test_whitespace_only_title_rejected(self, client):
+        """Whitespace-only title should be rejected with HTTP 422."""
+        resp = client.post("/api/incidents", json={
+            "title": "     ",
+            "description": "Valid description that is long enough for the field.",
+            "priority": "LOW",
+            "category": "OTHER",
+            "reported_by": "user@company.com",
+        })
+        assert resp.status_code == 422
+
+    def test_whitespace_only_comment_rejected(self, client):
+        """Whitespace-only comment should be rejected with HTTP 422."""
+        incident = create_incident(client)
+        engineer = create_engineer(client)
+        resp = client.post(f"/api/incidents/{incident['id']}/comments", json={
+            "engineer_id": engineer["id"],
+            "comment": "   ",
+        })
+        assert resp.status_code == 422
+
+    def test_incident_code_avoids_collision_with_existing_codes(self, client, db_session):
+        """Generated incident_code should advance past existing INC-XXXX codes."""
+        from app.models import Incident
+
+        db_session.add(Incident(
+            incident_code="INC-0005",
+            title="Seeded incident with higher code",
+            description="Existing incident with code INC-0005 at lower primary key.",
+            priority="MEDIUM",
+            category="OTHER",
+            status="OPEN",
+            reported_by="ops@company.com",
+            sla_deadline=datetime.now(timezone.utc) + timedelta(hours=24),
+        ))
+        db_session.commit()
+
+        resp = client.post("/api/incidents", json={
+            "title": "New incident created after INC-0005",
+            "description": "Should receive INC-0006 rather than colliding with existing codes.",
+            "priority": "HIGH",
+            "category": "APPLICATION",
+            "reported_by": "ops@company.com",
+        })
+        assert resp.status_code == 201
+        assert resp.json()["incident_code"] == "INC-0006"
